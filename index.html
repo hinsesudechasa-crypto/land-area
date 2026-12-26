@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="am">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="theme-color" content="#14663f">
+<title>የመሬት ስፋት ማስሊያ</title>
+<meta name="claude:search" content="የመሬት ስፋት ማስሊያ። A land area calculator in Amharic: enter corner coordinates (X, Y in metres) to get area in square metres and hectares, the perimeter and a sketch of the parcel.">
+<style>
+:root{box-sizing:border-box;color-scheme:light;--bg:#eef2ee;--card:#fff;--ink:#17241d;--line:#b9c6bd;--acc:#14663f;--on:#fff;--bad:#a12622;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#101813;--card:#18231c;--ink:#e6efe8;--line:#3b4d41;--acc:#6fce9b;--on:#08150d;--bad:#ff9b93}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#101813;--card:#18231c;--ink:#e6efe8;--line:#3b4d41;--acc:#6fce9b;--on:#08150d;--bad:#ff9b93}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:inherit}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Noto Sans Ethiopic",system-ui,sans-serif}
+main{max-width:30rem;margin:auto;padding:1rem}
+h1{font-size:1.5rem;margin:.2rem 0}
+.row{display:grid;grid-template-columns:1.6rem 1fr 1fr 2.6rem;gap:.4rem;align-items:center;margin-bottom:.4rem}
+input,button{font:inherit;border-radius:6px;border:1px solid var(--line);padding:.55rem;background:var(--card);color:var(--ink);min-width:0;width:100%}
+button{cursor:pointer}
+.go{background:var(--acc);color:var(--on);border-color:var(--acc);font-weight:700}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:.5rem;margin:.6rem 0}
+#out{font-size:1.1rem;white-space:pre-line}
+#out.bad{color:var(--bad)}
+svg{width:100%;height:auto;background:var(--card);border:1px solid var(--line);border-radius:6px}
+polygon{fill:var(--acc);fill-opacity:.18;stroke:var(--acc);stroke-width:2}
+text{fill:var(--ink);font-size:13px}
+</style>
+</head>
+<body>
+<main>
+<h1>የመሬት ስፋት ማስሊያ</h1>
+<p>የኮርነር ኮኦርዲኔቶችን በሜትር (ለምሳሌ UTM) በዙሪያው ቅደም ተከተል ያስገቡ።</p>
+<div class="row"><span></span><span>X (Easting)</span><span>Y (Northing)</span><span></span></div>
+<div id="rows"></div>
+<div class="two"><button id="add">ነጥብ ጨምር</button><button id="clear">አጽዳ</button></div>
+<button class="go" id="calc">ስፋት አስላ</button>
+<p id="out" aria-live="polite"></p>
+<svg id="map" viewBox="0 0 300 300" role="img" aria-label="የመሬቱ ንድፍ" hidden></svg>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+function add(x='',y=''){
+  const d=document.createElement('div');d.className='row';
+  d.innerHTML='<span></span><input type="number" step="any" aria-label="X"><input type="number" step="any" aria-label="Y"><button aria-label="ነጥብ አጥፋ">×</button>';
+  const i=d.querySelectorAll('input');i[0].value=x;i[1].value=y;
+  d.querySelector('button').onclick=()=>{d.remove();number();reset()};
+  d.oninput=reset;
+  $('rows').appendChild(d);number();
+}
+function number(){[...$('rows').children].forEach((d,i)=>d.firstChild.textContent=i+1)}
+function reset(){$('out').textContent='';$('map').setAttribute('hidden','')}
+function crosses(a,b,c,d){
+  const s=(p,q,r)=>Math.sign((q[0]-p[0])*(r[1]-p[1])-(q[1]-p[1])*(r[0]-p[0]));
+  return s(a,b,c)*s(a,b,d)<0&&s(c,d,a)*s(c,d,b)<0;
+}
+function fail(m){reset();$('out').className='bad';$('out').textContent=m}
+function calc(){
+  const p=[];
+  for(const d of $('rows').children){
+    const [a,b]=d.querySelectorAll('input');
+    if(a.value===''&&b.value==='')continue;
+    if(a.value===''||b.value==='')return fail('በእያንዳንዱ ነጥብ X እና Y ሁለቱንም ያስገቡ።');
+    p.push([+a.value,+b.value]);
+  }
+  const n=p.length;
+  if(n<3)return fail('ቢያንስ 3 ነጥቦች ያስፈልጋሉ።');
+  for(let i=0;i<n;i++)for(let j=i+2;j<n;j++)
+    if(crosses(p[i],p[i+1],p[j],p[(j+1)%n]))return fail('መስመሮቹ ይቋረጣሉ። ነጥቦቹን በዙሪያው ቅደም ተከተል ያስገቡ።');
+  let sum=0,per=0;
+  const [ox,oy]=p[0];
+  p.forEach((a,i)=>{const b=p[(i+1)%n];sum+=(a[0]-ox)*(b[1]-oy)-(b[0]-ox)*(a[1]-oy);per+=Math.hypot(b[0]-a[0],b[1]-a[1])});
+  const area=Math.abs(sum)/2;
+  if(area===0)return fail('ነጥቦቹ በአንድ መስመር ላይ ናቸው፤ ስፋት የለም።');
+  const f=(v,k=2)=>v.toLocaleString('en-US',{maximumFractionDigits:k});
+  $('out').className='';
+  $('out').textContent=`ስፋት፦ ${f(area)} ካሬ ሜትር\nበሄክታር፦ ${f(area/10000,4)}\nዙሪያ፦ ${f(per)} ሜትር`;
+  const xs=p.map(q=>q[0]),ys=p.map(q=>q[1]),mx=Math.min(...xs),my=Math.min(...ys);
+  const w=Math.max(...xs)-mx,h=Math.max(...ys)-my,k=250/Math.max(w,h);
+  const q=p.map(a=>[150+(a[0]-mx-w/2)*k,150-(a[1]-my-h/2)*k]);
+  $('map').innerHTML=`<polygon points="${q.join(' ')}"/>`+q.map((a,i)=>`<text x="${a[0]+3}" y="${a[1]-4}">${i+1}</text>`).join('');
+  $('map').removeAttribute('hidden');
+}
+$('add').onclick=()=>add();
+$('clear').onclick=()=>{$('rows').innerHTML='';for(let i=0;i<4;i++)add();reset()};
+$('calc').onclick=calc;
+[[0,0],[20,0],[20,15],[0,15]].forEach(a=>add(...a));
+calc();
+</script>
+<script>if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');</script>
+</body>
+</html>
