@@ -18,7 +18,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Noto Sans Eth
 main{max-width:30rem;margin:auto;padding:1rem}
 h1{font-size:1.5rem;margin:.2rem 0}
 .row{display:grid;grid-template-columns:1.6rem 1fr 1fr 2.6rem;gap:.4rem;align-items:center;margin-bottom:.4rem}
-input,button{font:inherit;border-radius:6px;border:1px solid var(--line);padding:.55rem;background:var(--card);color:var(--ink);min-width:0;width:100%}
+textarea,input,button{font:inherit;border-radius:6px;border:1px solid var(--line);padding:.55rem;background:var(--card);color:var(--ink);min-width:0;width:100%}
 button{cursor:pointer}
 .go{background:var(--acc);color:var(--on);border-color:var(--acc);font-weight:700}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:.5rem;margin:.6rem 0}
@@ -36,6 +36,8 @@ text{fill:var(--ink);font-size:13px}
 <div class="row"><span></span><span>X (Easting)</span><span>Y (Northing)</span><span></span></div>
 <div id="rows"></div>
 <div class="two"><button id="add">ነጥብ ጨምር</button><button id="clear">አጽዳ</button></div>
+<textarea id="paste" rows="4" placeholder="ከ Excel X እና Y ሁለት አምዶችን ኮፒ አድርገው እዚህ ይለጥፉ" aria-label="ነጥቦችን ለጥፍ"></textarea>
+<div class="two"><button id="load">ከተለጠፈው አስገባ</button></div>
 <button class="go" id="calc">ስፋት አስላ</button>
 <p id="out" aria-live="polite"></p>
 <svg id="map" viewBox="0 0 300 300" role="img" aria-label="የመሬቱ ንድፍ" hidden></svg>
@@ -46,10 +48,11 @@ function add(x='',y=''){
   const d=document.createElement('div');d.className='row';
   d.innerHTML='<span></span><input type="number" step="any" aria-label="X"><input type="number" step="any" aria-label="Y"><button aria-label="ነጥብ አጥፋ">×</button>';
   const i=d.querySelectorAll('input');i[0].value=x;i[1].value=y;
-  d.querySelector('button').onclick=()=>{d.remove();number();reset()};
-  d.oninput=reset;
-  $('rows').appendChild(d);number();
+  d.querySelector('button').onclick=()=>{d.remove();number();reset();save()};
+  d.oninput=()=>{reset();save()};
+  $('rows').appendChild(d);number();save();
 }
+function save(){try{localStorage.setItem('pts',JSON.stringify([...$('rows').children].map(d=>[...d.querySelectorAll('input')].map(i=>i.value))))}catch(e){}}
 function number(){[...$('rows').children].forEach((d,i)=>d.firstChild.textContent=i+1)}
 function reset(){$('out').textContent='';$('map').setAttribute('hidden','')}
 function crosses(a,b,c,d){
@@ -76,17 +79,32 @@ function calc(){
   if(area===0)return fail('ነጥቦቹ በአንድ መስመር ላይ ናቸው፤ ስፋት የለም።');
   const f=(v,k=2)=>v.toLocaleString('en-US',{maximumFractionDigits:k});
   $('out').className='';
-  $('out').textContent=`ስፋት፦ ${f(area)} ካሬ ሜትር\nበሄክታር፦ ${f(area/10000,4)}\nዙሪያ፦ ${f(per)} ሜትር`;
+  $('out').textContent=`ስፋት፦ ${f(area)} ካሬ ሜትር\nበሄክታር፦ ${f(area/10000,4)}\nዙሪያ፦ ${f(per)} ሜትር\n\nየጎኖች ርዝመት፦\n`+p.map((a,i)=>{const j=(i+1)%n;return `${i+1}–${j+1}፦ ${f(Math.hypot(p[j][0]-a[0],p[j][1]-a[1]))} ሜ`}).join('\n');
   const xs=p.map(q=>q[0]),ys=p.map(q=>q[1]),mx=Math.min(...xs),my=Math.min(...ys);
   const w=Math.max(...xs)-mx,h=Math.max(...ys)-my,k=250/Math.max(w,h);
   const q=p.map(a=>[150+(a[0]-mx-w/2)*k,150-(a[1]-my-h/2)*k]);
   $('map').innerHTML=`<polygon points="${q.join(' ')}"/>`+q.map((a,i)=>`<text x="${a[0]+3}" y="${a[1]-4}">${i+1}</text>`).join('');
   $('map').removeAttribute('hidden');
 }
+$('load').onclick=()=>{
+  const p=[];
+  for(const line of $('paste').value.split(/\r?\n/)){
+    const s=line.trim();if(!s)continue;
+    const v=/[\t; ]/.test(s)?s.replace(/,/g,'').split(/[\t; ]+/):s.split(',');
+    if(v.length!==2||!v.every(x=>x!==''&&isFinite(x))){
+      if(!p.length&&/^[^0-9]+$/.test(s))continue;
+      return fail('ይህ መስመር አልተነበበም፦ '+s);
+    }
+    p.push(v);
+  }
+  if(p.length<3)return fail('ቢያንስ 3 ነጥቦችን ይለጥፉ።');
+  $('rows').innerHTML='';p.forEach(a=>add(...a));calc();
+};
 $('add').onclick=()=>add();
 $('clear').onclick=()=>{$('rows').innerHTML='';for(let i=0;i<4;i++)add();reset()};
 $('calc').onclick=calc;
-[[0,0],[20,0],[20,15],[0,15]].forEach(a=>add(...a));
+let old;try{old=JSON.parse(localStorage.getItem('pts'))}catch(e){}
+(old&&old.length?old:[[0,0],[20,0],[20,15],[0,15]]).forEach(a=>add(...a));
 calc();
 </script>
 <script>if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');</script>
