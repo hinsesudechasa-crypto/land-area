@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="om">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="manifest" href="manifest-om.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="theme-color" content="#14663f">
+<title>KD Area Measure</title>
+<meta name="apple-mobile-web-app-title" content="KD Area Measure">
+<meta name="claude:search" content="A land area calculator in Afaan Oromoo: enter corner coordinates (X, Y in metres) to get area in square metres and hectares, the perimeter and a sketch of the parcel.">
+<style>
+:root{box-sizing:border-box;color-scheme:light;--bg:#eef2ee;--card:#fff;--ink:#17241d;--line:#b9c6bd;--acc:#14663f;--on:#fff;--bad:#a12622;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#101813;--card:#18231c;--ink:#e6efe8;--line:#3b4d41;--acc:#6fce9b;--on:#08150d;--bad:#ff9b93}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#101813;--card:#18231c;--ink:#e6efe8;--line:#3b4d41;--acc:#6fce9b;--on:#08150d;--bad:#ff9b93}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:inherit}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Noto Sans Ethiopic",system-ui,sans-serif}
+main{max-width:30rem;margin:auto;padding:1rem}
+h1{font-size:1.5rem;margin:.2rem 0}
+.row{display:grid;grid-template-columns:1.6rem 1fr 1fr 2.6rem;gap:.4rem;align-items:center;margin-bottom:.4rem}
+select,textarea,input,button{font:inherit;border-radius:6px;border:1px solid var(--line);padding:.55rem;background:var(--card);color:var(--ink);min-width:0;width:100%}
+button{cursor:pointer}
+.go{background:var(--acc);color:var(--on);border-color:var(--acc);font-weight:700}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:.5rem;margin:.6rem 0}
+#out{font-size:1.1rem;white-space:pre-line}
+#out.bad{color:var(--bad)}
+svg{width:100%;height:auto;background:var(--card);border:1px solid var(--line);border-radius:6px}
+polygon{fill:var(--acc);fill-opacity:.18;stroke:var(--acc);stroke-width:2}
+text{fill:var(--ink);font-size:13px}
+</style>
+</head>
+<body>
+<main>
+<h1>KD Area Measure</h1>
+<p>Koordineetota roga lafaa meetiraan (fkn. UTM) tartiiba naannoo isaatiin galchaa.</p>
+<div class="row"><span></span><span>X (Easting)</span><span>Y (Northing)</span><span></span></div>
+<div id="rows"></div>
+<div class="two"><button id="add">Tuqaa dabali</button><button id="clear">Haqi</button></div>
+<textarea id="paste" rows="4" placeholder="Excel irraa tarjaa X fi Y waraabaatii asitti maxxansaa" aria-label="Tuqaalee maxxansi"></textarea>
+<div class="two"><button id="load">Isa maxxanfame galchi</button></div>
+<button class="go" id="calc">Bal’ina shallagi</button>
+<div class="two"><label>UTM Zone<select id="zone"><option>36</option><option selected>37</option><option>38</option></select></label><label>Datum<select id="datum"><option value="">Filadhu</option><option value="a">Adindan</option><option value="w">WGS 84</option></select></label></div>
+<button id="kml">Faayila Google Earth (KML) buufadhu</button>
+<p id="out" aria-live="polite"></p>
+<svg id="map" viewBox="0 0 300 300" role="img" aria-label="Kaartaa lafaa" hidden></svg>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+function add(x='',y=''){
+  const d=document.createElement('div');d.className='row';
+  d.innerHTML='<span></span><input type="number" step="any" aria-label="X"><input type="number" step="any" aria-label="Y"><button aria-label="Tuqaa haqi">×</button>';
+  const i=d.querySelectorAll('input');i[0].value=x;i[1].value=y;
+  d.querySelector('button').onclick=()=>{d.remove();number();reset();save()};
+  d.oninput=()=>{reset();save()};
+  $('rows').appendChild(d);number();save();
+}
+function save(){try{localStorage.setItem('pts',JSON.stringify([...$('rows').children].map(d=>[...d.querySelectorAll('input')].map(i=>i.value))))}catch(e){}}
+function number(){[...$('rows').children].forEach((d,i)=>d.firstChild.textContent=i+1)}
+function reset(){$('out').textContent='';$('map').setAttribute('hidden','')}
+function crosses(a,b,c,d){
+  const s=(p,q,r)=>Math.sign((q[0]-p[0])*(r[1]-p[1])-(q[1]-p[1])*(r[0]-p[0]));
+  return s(a,b,c)*s(a,b,d)<0&&s(c,d,a)*s(c,d,b)<0;
+}
+function fail(m){reset();$('out').className='bad';$('out').textContent=m}
+function dms(a,b){
+  let s=Math.round(((Math.atan2(b[0]-a[0],b[1]-a[1])*180/Math.PI+360)%360)*3600)%1296000;
+  return `${s/3600|0}°${(s%3600)/60|0}′${s%60}″`;
+}
+function toWGS(E,N,zone,datum){
+  const R=Math.PI/180,A=datum==='a'?6378249.145:6378137,F=1/(datum==='a'?293.465:298.257223563);
+  const e=F*(2-F),ep=e/(1-e),e1=(1-Math.sqrt(1-e))/(1+Math.sqrt(1-e));
+  const mu=N/0.9996/(A*(1-e/4-3*e*e/64-5*e**3/256));
+  const q=mu+(3*e1/2-27*e1**3/32)*Math.sin(2*mu)+(21*e1*e1/16-55*e1**4/32)*Math.sin(4*mu)+151*e1**3/96*Math.sin(6*mu);
+  const C=ep*Math.cos(q)**2,T=Math.tan(q)**2,W=1-e*Math.sin(q)**2,V=A/Math.sqrt(W),M=A*(1-e)/W**1.5,D=(E-500000)/(V*0.9996);
+  let lat=q-V*Math.tan(q)/M*(D*D/2-(5+3*T+10*C-4*C*C-9*ep)*D**4/24+(61+90*T+298*C+45*T*T-252*ep-3*C*C)*D**6/720);
+  let lon=(zone*6-183)*R+(D-(1+2*T+C)*D**3/6+(5-2*C+28*T-3*C*C+8*ep+24*T*T)*D**5/120)/Math.cos(q);
+  if(datum==='a'){
+    const n=A/Math.sqrt(1-e*Math.sin(lat)**2);
+    const x=n*Math.cos(lat)*Math.cos(lon)-165,y=n*Math.cos(lat)*Math.sin(lon)-11,z=n*(1-e)*Math.sin(lat)+206;
+    const a2=6378137,f2=1/298.257223563,g=f2*(2-f2),r=Math.hypot(x,y);
+    lon=Math.atan2(y,x);lat=Math.atan2(z,r*(1-g));
+    for(let i=0;i<5;i++){const m=a2/Math.sqrt(1-g*Math.sin(lat)**2);lat=Math.atan2(z+g*m*Math.sin(lat),r)}
+  }
+  return [lon/R,lat/R];
+}
+function kml(){
+  calc();
+  if($('out').className==='bad')return;
+  const p=[...$('rows').children].map(d=>[...d.querySelectorAll('input')]).filter(v=>v[0].value!=='').map(v=>[+v[0].value,+v[1].value]);
+  if(!$('datum').value)return fail('Jalqaba Datum filadhaa.');
+  if(!p.every(a=>a[0]>100000&&a[0]<900000&&a[1]>100000&&a[1]<2000000))return fail('Google Earth-f koordineetii UTM dhugaa barbaachisa (X dijiitii 6, Y fkn. 600000).');
+  const c=[...p,p[0]].map(a=>toWGS(a[0],a[1],+$('zone').value,$('datum').value).map(v=>v.toFixed(8)).join(',')+',0').join(' ');
+  const t=`<?xml version="1.0" encoding="UTF-8"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document><Placemark><name>Parcel</name><Style><LineStyle><color>ff00ffff</color><width>3</width></LineStyle><PolyStyle><color>4000ffff</color></PolyStyle></Style><Polygon><tessellate>1</tessellate><outerBoundaryIs><LinearRing><coordinates>${c}</coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark></Document></kml>`;
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([t],{type:'application/vnd.google-earth.kml+xml'}));
+  a.download='parcel.kml';a.click();
+}
+function calc(){
+  const p=[];
+  for(const d of $('rows').children){
+    const [a,b]=d.querySelectorAll('input');
+    if(a.value===''&&b.value==='')continue;
+    if(a.value===''||b.value==='')return fail('Tuqaa hundaaf X fi Y lachuu galchaa.');
+    p.push([+a.value,+b.value]);
+  }
+  const n=p.length;
+  if(n<3)return fail('Yoo xiqqaate tuqaan 3 barbaachisa.');
+  for(let i=0;i<n;i++)for(let j=i+2;j<n;j++)
+    if(crosses(p[i],p[i+1],p[j],p[(j+1)%n]))return fail('Sararoonni wal qaxxaamuru. Tuqaalee tartiiba naannoo isaatiin galchaa.');
+  let sum=0,per=0;
+  const [ox,oy]=p[0];
+  p.forEach((a,i)=>{const b=p[(i+1)%n];sum+=(a[0]-ox)*(b[1]-oy)-(b[0]-ox)*(a[1]-oy);per+=Math.hypot(b[0]-a[0],b[1]-a[1])});
+  const area=Math.abs(sum)/2;
+  if(area===0)return fail('Tuqaaleen sarara tokko irra jiru; bal’inni hin jiru.');
+  const f=(v,k=2)=>v.toLocaleString('en-US',{maximumFractionDigits:k});
+  $('out').className='';
+  $('out').textContent=`Bal’ina: ${f(area)} meetira karee\nHeektaaraan: ${f(area/10000,4)}\nNaannoo: ${f(per)} meetira\n\nDheerina cinaachaa:\n`+p.map((a,i)=>{const j=(i+1)%n;return `${i+1}–${j+1}: ${f(Math.hypot(p[j][0]-a[0],p[j][1]-a[1]))} m, Azimuuzii ${dms(a,p[j])}`}).join('\n');
+  const xs=p.map(q=>q[0]),ys=p.map(q=>q[1]),mx=Math.min(...xs),my=Math.min(...ys);
+  const w=Math.max(...xs)-mx,h=Math.max(...ys)-my,k=250/Math.max(w,h);
+  const q=p.map(a=>[150+(a[0]-mx-w/2)*k,150-(a[1]-my-h/2)*k]);
+  $('map').innerHTML=`<polygon points="${q.join(' ')}"/>`+q.map((a,i)=>`<text x="${a[0]+3}" y="${a[1]-4}">${i+1}</text>`).join('');
+  $('map').removeAttribute('hidden');
+}
+$('load').onclick=()=>{
+  const p=[];
+  for(const line of $('paste').value.split(/\r?\n/)){
+    const s=line.trim();if(!s)continue;
+    const v=/[\t; ]/.test(s)?s.replace(/,/g,'').split(/[\t; ]+/):s.split(',');
+    if(v.length!==2||!v.every(x=>x!==''&&isFinite(x))){
+      if(!p.length&&/^[^0-9]+$/.test(s))continue;
+      return fail('Sararri kun hin dubbifamne: '+s);
+    }
+    p.push(v);
+  }
+  if(p.length<3)return fail('Yoo xiqqaate tuqaa 3 maxxansaa.');
+  $('rows').innerHTML='';p.forEach(a=>add(...a));calc();
+};
+$('add').onclick=()=>add();
+$('clear').onclick=()=>{$('rows').innerHTML='';for(let i=0;i<4;i++)add();reset()};
+$('calc').onclick=calc;$('kml').onclick=kml;
+let old;try{old=JSON.parse(localStorage.getItem('pts'))}catch(e){}
+(old&&old.length?old:[[0,0],[20,0],[20,15],[0,15]]).forEach(a=>add(...a));
+calc();
+</script>
+<script>if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');</script>
+</body>
+</html>
